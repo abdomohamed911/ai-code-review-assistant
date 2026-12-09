@@ -1,52 +1,50 @@
-# AI Code Review Assistant
+# AI code review assistant
 
-**Personal project.** I built this to learn how far a review pipeline can get with structured
-model output instead of free-form chat replies, and to have a review step that runs on its own
-on every pull request.
+A personal project. It reviews a pull request diff: it splits the diff per file, works out what
+kind of review each file needs, sends that file's patch to OpenAI or Anthropic, and gets the
+findings back as JSON through a forced tool call. A set of regex security rules runs alongside
+the model and both land in one report.
 
-It takes a unified diff, splits it per file, decides what kind of review each file needs, sends
-that file's patch to the model that fits the job (OpenAI or Anthropic), and gets the findings
-back as validated JSON through tool calling rather than prose. A set of deterministic security
-rules runs alongside the model and is merged into the same report, so the obvious classes of
-bug are caught even if the model has an off day.
+**Try it:** <https://abdomohamed911.github.io/ai-code-review-assistant/> runs the 15 security
+rules on a diff you paste, in the browser, with no API key. The model findings on that page are
+a captured example from a real CLI run, labelled as such.
 
 ## What it does
 
-- Parses `git diff` output into files, hunks and line numbers, so every annotation points at a
-  line in the new version of the file.
-- Classifies each changed file as a security, logic or style review, then routes it to the
-  provider the routing table assigns to that task.
-- Asks the model for structured annotations through a forced tool call
-  (`report_annotations`), validates each item, and drops anything malformed with a warning
-  instead of failing the run.
-- Runs 15 deterministic security rules over added lines and merges those findings with the
-  model's, deduplicating by file/line/title and keeping the higher severity.
-- Splits large files into several model calls at hunk boundaries.
-- Prints a text, Markdown or JSON report and can fail the build above a severity threshold.
+- Reads `git diff` output and keeps track of line numbers in the new file, so every annotation
+  points at a real line.
+- Sorts each changed file into a security, logic or style review and routes it to the provider
+  the routing table assigns to that task.
+- Asks the model for annotations through a forced tool call (`report_annotations`), validates
+  each item, and drops malformed ones with a warning instead of failing the run.
+- Runs 15 security rules over added lines and merges those findings with the model's, keeping
+  the higher severity when both describe the same line.
+- Splits a large file into several model calls at hunk boundaries.
+- Prints text, Markdown or JSON, and can exit non-zero above a severity threshold.
 
-## Architecture
+## How it fits together
 
 ```
  diff ──► diff.py ──► security.py (rules)  ──┐
-            │                                ├──► merge ──► ReviewReport ──► text / markdown / json
+            │                                ├──► merge ──► report ──► text / markdown / json
             └──► router.py ──► providers ────┘
                  (classify)     openai.py
                                 anthropic.py
                                 mock.py (offline)
 ```
 
-| Module | Responsibility |
+| Module | Job |
 | --- | --- |
-| `codereview/diff.py` | Parses unified diffs into `FileDiff`/`Hunk`/`Line`, tracks old and new line numbers, detects language from the extension. |
-| `codereview/security.py` | 15 compiled regex rules, scoped by language, run over added lines only. |
-| `codereview/router.py` | `classify()` picks the task type; `Router` maps task to provider, honours `--provider`, and falls back when a key is missing. |
-| `codereview/providers/` | One contract (`review(ReviewRequest) -> ProviderResponse`) with an OpenAI implementation, an Anthropic implementation and a deterministic offline mock. |
+| `codereview/diff.py` | Turns a unified diff into files, hunks and lines with old and new line numbers. |
+| `codereview/security.py` | 15 regex rules, scoped by language, run over added lines only. |
+| `codereview/router.py` | Picks the task type, maps it to a provider, honours `--provider`, falls back when a key is missing. |
+| `codereview/providers/` | One `review()` contract with an OpenAI implementation, an Anthropic implementation and an offline mock. |
 | `codereview/reviewer.py` | The pipeline: skip rules, rule scan, classification, chunking, model calls, merge, sort. |
-| `codereview/cli.py` | Argument parsing, report rendering, exit codes. |
+| `codereview/cli.py` | Flags, report rendering, exit codes. |
 
 ### Routing
 
-`python -m codereview --show-routing` prints the live table:
+`python -m codereview --show-routing` prints the table:
 
 ```
 security   -> anthropic (security review goes to the long-instruction model, which holds the checklist and produces fewer missed classes of issue)
@@ -55,13 +53,12 @@ style      -> openai (cosmetic review is the cheapest job of all and never needs
 summary    -> anthropic (change summaries are written for humans and benefit from the stronger writer)
 ```
 
-The router is not a load balancer. It encodes a judgement: security review is where a missed
-class of issue costs the most, so it goes to the model that follows a long checklist most
-reliably; correctness and style review are high volume and go to the cheaper, faster model.
-If only one API key is present, everything falls back to that provider and the report says
-which provider actually ran.
+The router is a judgement call, not a load balancer. A missed security class costs more than a
+slow review, so security goes to the model that follows a long checklist best. Correctness and
+style review are high volume and go to the cheaper model. With one key set, everything falls
+back to that provider and the report says which one ran.
 
-## Quick start
+## Setup
 
 ```bash
 python -m venv .venv
@@ -70,22 +67,17 @@ pip install -e ".[dev]"
 
 cp .env.example .env      # add OPENAI_API_KEY and/or ANTHROPIC_API_KEY
 
-# review the bundled example diffs
 codereview --diff examples/01-sql-injection.diff
 codereview --diff examples/02-auth-and-xss.diff --format markdown --out review.md --fail-on high
 ```
 
-No API key yet? `--provider mock` runs the whole pipeline offline with a tiny deterministic
-provider, so you can see the report format without spending tokens. The security rules are real
-either way; only the model annotations are mocked.
+Without a key, `--provider mock` runs the whole pipeline offline with a small deterministic
+provider. The rules are real either way; only the model annotations are mocked.
 
-## Real terminal output
-
-Run against `examples/01-sql-injection.diff` with the offline provider:
+## Output from a real run
 
 ```
-$ codereview --diff examples/01-sql-injection.diff --provider mock --format text
-1 file(s) reviewed, 4 finding(s): high=4
+1 file(s) reviewed, 5 finding(s): high=5
   - api/reports.py (python) -> security review via mock/offline-mock-v1, +28/-1
 
 api/reports.py:7 [HIGH] Credential-looking literal in source
@@ -96,6 +88,10 @@ api/reports.py:16 [HIGH] SQL statement built with an f-string
     User-controlled values interpolated into SQL allow injection. The database cannot tell the query from the data. Matched: `rows = conn.execute(f"SELECT id, title FROM reports WHERE owner = '{owner}'").fetchall()`
     fix: Use a parameterised query (cursor.execute(sql, params)) and pass values separately.
     source: rule:sql-f-string / category: security
+api/reports.py:23 [HIGH] SQL statement built by concatenation
+    Concatenating values into SQL allows injection. Matched: `query = "SELECT id, title FROM reports WHERE title LIKE '%" + term + "%'"`
+    fix: Use a parameterised query, or a query builder that binds values.
+    source: rule:sql-string-concat / category: security
 api/reports.py:31 [HIGH] yaml.load without a safe loader
     The default YAML loader can construct arbitrary Python objects. Matched: `return yaml.load(handle.read())`
     fix: Use yaml.safe_load() or pass Loader=yaml.SafeLoader.
@@ -106,46 +102,22 @@ api/reports.py:38 [HIGH] TLS certificate verification disabled
     source: rule:tls-verification-disabled / category: security
 ```
 
-Against `examples/02-auth-and-xss.diff` with `--fail-on high` (exit code 1, because the JWT
-rule is critical):
-
-```
-$ codereview --diff examples/02-auth-and-xss.diff --provider mock --format text --fail-on high
-1 file(s) reviewed, 3 finding(s): medium=1, high=1, critical=1
-  - web/src/auth/session.ts (typescript) -> security review via mock/offline-mock-v1, +8/-1
-
-web/src/auth/session.ts:6 [CRITICAL] JWT accepted with the none algorithm
-    With 'none' allowed, an attacker forges tokens by dropping the signature. Matched: `algorithms: ["none"],`
-    fix: Pin an explicit algorithm list, for example algorithms=['RS256'], and reject 'none'.
-    source: rule:jwt-none-algorithm / category: security
-web/src/auth/session.ts:14 [HIGH] TLS certificate verification disabled
-    Skipping verification makes every request on that connection interceptable. Matched: `export const internalAgent = new https.Agent({ rejectUnauthorized: false });`
-    fix: Remove the override and fix the certificate chain or CA bundle instead.
-    source: rule:tls-verification-disabled / category: security
-web/src/auth/session.ts:11 [MEDIUM] HTML assigned from a string
-    Assigning HTML bypasses escaping, so any interpolated value can inject markup or script. Matched: `el.innerHTML = `<h2>${name}</h2>`;`
-    fix: Use textContent, or render through the framework's escaping and sanitise explicitly.
-    source: rule:xss-innerhtml / category: security
-echo "exit=$?"
-exit=1
-```
-
-`examples/03-clean-refactor.diff` produces no findings, which is the case I care about most:
-a review tool that cries wolf on a small refactor gets switched off.
+`examples/03-clean-refactor.diff` produces no findings. That case matters: a review tool that
+cries wolf on a small refactor gets switched off.
 
 ## Tests
 
 ```
 $ pytest
-...................................................................      [100%]
+67 passed in 0.06s
 ```
 
-Everything runs offline: the provider tests inject a stub client that returns a canned tool call,
-so no network and no API key is needed. The suite covers diff parsing (including new, deleted,
-binary and no-newline files), every security rule, routing and fallback, chunking, merging,
-malformed model output, and the CLI's exit codes.
+Everything runs offline. The provider tests inject a stub client that returns a canned tool
+call, so there is no network and no key. The suite covers diff parsing (new, deleted, binary
+and no-newline files), every rule, routing and fallback, chunking, merging, malformed model
+output and the CLI's exit codes.
 
-## Security rules
+## Rules
 
 | Rule | Severity | Catches |
 | --- | --- | --- |
@@ -165,27 +137,26 @@ malformed model output, and the CLI's exit codes.
 | `xss-innerhtml` | medium | HTML assigned from a string |
 | `assert-for-auth` | medium | Authorization enforced with `assert` |
 
-Rules are regex-based on purpose: they are predictable, explainable and free. They are not a
-substitute for the model, which is why both sources land in one report with the source labelled
-(`rule:sql-f-string` versus `model:anthropic`).
+The rules are regexes because they are predictable, explainable and free. They do not replace
+the model, which is why both sources appear in the report with a label (`rule:sql-f-string`
+next to `model:anthropic`).
 
-## GitHub Actions
+## Pull request workflow
 
-`.github/workflows/code-review.yml` runs on every pull request: it installs the package, runs
-the test suite, builds the PR diff with `git diff base...head`, reviews it, uploads the Markdown
-report as an artifact, and posts it as a PR comment with `gh pr comment`.
+`.github/workflows/code-review.yml` runs on every pull request. It installs the package, runs
+the tests, builds the diff with `git diff base...head`, reviews it, uploads the Markdown report
+as an artifact and posts it as a PR comment with `gh pr comment`.
 
-It runs with `--fail-on none` so a review never blocks a merge by itself. Set the two API keys
-as repository secrets (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`); with one key the router falls back
-to that provider, and with neither the workflow still passes because the security rules alone
-produce a report.
+It runs with `--fail-on none`, so a review never blocks a merge by itself. Add `OPENAI_API_KEY`
+and `ANTHROPIC_API_KEY` as repository secrets; with one key the router falls back to it, and
+with none the workflow still passes because the rules alone produce a report.
 
 ## Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | – | Enables the OpenAI provider |
-| `ANTHROPIC_API_KEY` | – | Enables the Anthropic provider |
+| `OPENAI_API_KEY` | none | Enables the OpenAI provider |
+| `ANTHROPIC_API_KEY` | none | Enables the Anthropic provider |
 | `CODEREVIEW_OPENAI_MODEL` | `gpt-4o-mini` | Model for logic and style review |
 | `CODEREVIEW_ANTHROPIC_MODEL` | `claude-3-5-sonnet-20241022` | Model for security review |
 | `CODEREVIEW_PROVIDER` | `auto` | Force `openai`, `anthropic` or `mock` |
@@ -194,22 +165,22 @@ produce a report.
 | `CODEREVIEW_MAX_FILES` | `40` | Stop after this many files |
 | `CODEREVIEW_MAX_ANNOTATIONS` | `25` | Per-file annotation cap |
 
-## What it does not do
+## Limits
 
-- It reviews one file at a time. Cross-file problems (a changed signature with a stale caller)
-  are out of reach; that needs repository context in the prompt, which I have not built.
-- The rules are regexes, so they match text, not semantics. A string that merely looks like SQL
-  can trip `sql-string-concat`.
-- There is no baseline: it reviews a diff, not a repository snapshot.
-- The mock provider is a demo and a test double, not a review tool.
+- It reviews one file at a time. A changed signature with a stale caller is out of reach; that
+  needs repository context in the prompt, which I have not built.
+- The rules match text, not meaning. A string that only looks like SQL can trip
+  `sql-string-concat`.
+- It reviews a diff, not a snapshot of the repository, so there is no baseline.
+- The mock provider is a test double and a demo aid, not a reviewer.
 
 ## Layout
 
 ```
 ai-code-review-assistant/
-  src/codereview/          package (diff, security, router, reviewer, cli, providers/)
-  tests/                   67 tests, all offline
-  examples/                three real diffs: injection, auth/XSS, clean refactor
-  .github/workflows/       PR review workflow
-  pyproject.toml
+  src/codereview/       the package
+  tests/                67 tests, all offline
+  examples/             three real diffs: injection, auth and XSS, clean refactor
+  docs/                 the static demo behind the GitHub Pages link
+  .github/workflows/    PR review workflow
 ```

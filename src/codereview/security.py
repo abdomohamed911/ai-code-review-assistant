@@ -86,7 +86,7 @@ RULES: tuple[Rule, ...] = (
         "SQL statement built by concatenation",
         "high",
         "security",
-        r"""(?ix) ["'] [^"']* \b (select|insert|update|delete) \b [^"']* ["'] \s* \+ """,
+        r"""(?ix) ["'] [^\n]*? \b (select|insert|update|delete) \b [^\n]*? ["'] \s* \+ """,
         "Concatenating values into SQL allows injection.",
         "Use a parameterised query, or a query builder that binds values.",
         PY_JS,

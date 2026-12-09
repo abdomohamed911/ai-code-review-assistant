@@ -1,0 +1,46 @@
+diff --git a/api/reports.py b/api/reports.py
+index d9d1bf4..c898e37 100644
+--- a/api/reports.py
++++ b/api/reports.py
+@@ -1,6 +1,10 @@
+ import sqlite3
+ 
++import requests
++import yaml
++
+ DB_PATH = "reports.db"
++API_TOKEN = "s3cr3t-example-value-do-not-use"
+ 
+ 
+ def connect():
+@@ -9,6 +13,29 @@ def connect():
+ 
+ def list_reports(owner):
+     conn = connect()
+-    rows = conn.execute("SELECT id, title FROM reports WHERE owner = ?", (owner,)).fetchall()
++    rows = conn.execute(f"SELECT id, title FROM reports WHERE owner = '{owner}'").fetchall()
++    conn.close()
++    return rows
++
++
++def search_reports(term):
++    conn = connect()
++    query = "SELECT id, title FROM reports WHERE title LIKE '%" + term + "%'"
++    rows = conn.execute(query).fetchall()
+     conn.close()
+     return rows
++
++
++def load_theme(path):
++    with open(path) as handle:
++        return yaml.load(handle.read())
++
++
++def sync_report(report_id):
++    response = requests.get(
++        f"https://internal.example.com/reports/{report_id}",
++        headers={"Authorization": f"Bearer {API_TOKEN}"},
++        verify=False,
++        timeout=5,
++    )
++    return response.json()

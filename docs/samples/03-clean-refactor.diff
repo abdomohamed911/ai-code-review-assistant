@@ -1,0 +1,17 @@
+diff --git a/api/summary.py b/api/summary.py
+index 470a737..33a1a55 100644
+--- a/api/summary.py
++++ b/api/summary.py
+@@ -1,5 +1,9 @@
+ def summarize(rows):
+-    total = 0
++    return sum(row["amount"] for row in rows)
++
++
++def summarize_by_currency(rows):
++    totals = {}
+     for row in rows:
+-        total += row["amount"]
+-    return total
++        totals[row["currency"]] = totals.get(row["currency"], 0) + row["amount"]
++    return totals

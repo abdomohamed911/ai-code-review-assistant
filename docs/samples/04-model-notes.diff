@@ -1,0 +1,20 @@
+diff --git a/api/invoices.py b/api/invoices.py
+--- a/api/invoices.py
++++ b/api/invoices.py
+@@ -1,4 +1,14 @@
+ import logging
+ 
++logger = logging.getLogger(__name__)
++
++
++def build_invoice_line(customer_name, invoice_number, issued_on, due_on, currency_code, line_items, notes):
++    return f"{customer_name} / {invoice_number} / {issued_on} / {due_on} / {currency_code} / {len(line_items)} items / {notes}"
++
++
++def send_invoice(invoice):
++    # TODO: retry with backoff when the mail provider is rate limited
++    return mailer.send(invoice)
++
+ 
+ def total(lines):
+     return sum(line.amount for line in lines)

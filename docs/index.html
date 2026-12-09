@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI code review assistant - live rule demo</title>
+<style>
+  :root { --ink:#1b1b1b; --muted:#6a6a6a; --line:#e0ddd6; --bg:#f7f6f3; --surface:#fff; --accent:#1f5f4b; --high:#a33a2b; --medium:#9a6a1c; --low:#4a5b74; --critical:#7a1f16; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 1.7rem; margin: 0 0 8px; }
+  h2 { font-size: 1.15rem; margin: 36px 0 10px; }
+  p { margin: 0 0 12px; }
+  .lede { color: var(--muted); max-width: 62ch; }
+  .badge { display:inline-block; font-size:.75rem; text-transform:uppercase; letter-spacing:.06em; padding:2px 8px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--muted); }
+  .panel { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  textarea { width:100%; min-height:220px; font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; padding:12px; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:12px 0; }
+  button { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--line); background:var(--surface); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.ghost { padding:6px 10px; font-size:.9rem; }
+  .finding { border-top:1px solid var(--line); padding:12px 0; }
+  .finding:first-child { border-top:none; }
+  .finding h3 { margin:0 0 4px; font-size:1rem; display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+  .where { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--muted); }
+  .sev { font-size:.72rem; text-transform:uppercase; letter-spacing:.05em; padding:1px 7px; border-radius:4px; color:#fff; }
+  .sev.high { background:var(--high); } .sev.medium { background:var(--medium); } .sev.low { background:var(--low); } .sev.critical { background:var(--critical); } .sev.info { background:#5a6b5a; }
+  .fix { color:var(--muted); font-size:.92rem; }
+  code { font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace; background:#f0eee9; padding:1px 5px; border-radius:4px; }
+  .counts { color:var(--muted); font-size:.92rem; }
+  .note { border-left:3px solid var(--accent); padding:8px 14px; background:#f2f6f3; border-radius:0 8px 8px 0; }
+  footer { color:var(--muted); font-size:.9rem; margin-top:40px; border-top:1px solid var(--line); padding-top:16px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI code review assistant</h1>
+  <p class="lede">Paste a unified diff and the deterministic security rules from this project run on it, in your browser. No API key, no server, nothing to install.</p>
+  <p><span class="badge">live</span> everything in the first panel is computed from your input, using the same 15 rules as <code>src/codereview/security.py</code>. The second panel is a captured example of the model side, labelled as such.</p>
+
+  <h2>Rules on your diff</h2>
+  <div class="panel">
+    <div class="row">
+      <button class="ghost" data-sample="01-sql-injection.diff">Load: SQL injection</button>
+      <button class="ghost" data-sample="02-auth-and-xss.diff">Load: auth and XSS</button>
+      <button class="ghost" data-sample="03-clean-refactor.diff">Load: clean refactor</button>
+      <button class="ghost" data-sample="04-model-notes.diff">Load: long lines and a TODO</button>
+    </div>
+    <textarea id="diff" spellcheck="false" aria-label="Unified diff to review">diff --git a/app/db.py b/app/db.py
+--- a/app/db.py
++++ b/app/db.py
+@@ -1,4 +1,9 @@
+ import sqlite3
+ 
++API_TOKEN = "example-value-not-a-real-secret"
++
++def find_user(conn, email):
++    return conn.execute(f"SELECT id FROM users WHERE email = '{email}'").fetchall()
++
+ def connect(path):
+     return sqlite3.connect(path)</textarea>
+    <div class="row">
+      <button class="primary" id="run">Run the rules</button>
+      <span class="counts" id="counts"></span>
+    </div>
+    <div id="results"></div>
+  </div>
+
+  <h2>Model findings <span class="badge">captured example</span></h2>
+  <p>These three annotations come from a real run of the CLI over <code>docs/samples/04-model-notes.diff</code>, using the offline mock provider that ships with the project (<code>--provider mock</code>). They are stored on the page, not requested live: running OpenAI or Anthropic from a static page would expose an API key, so the model half is shown as a capture. The rules above are the half that can honestly run here.</p>
+  <div class="panel" id="captured"></div>
+
+  <footer>
+    Source and the full CLI: <a href="https://github.com/abdomohamed911/ai-code-review-assistant">github.com/abdomohamed911/ai-code-review-assistant</a>.
+    The rules are regexes over added lines only, so they find patterns, not intent. The model review is what covers intent.
+  </footer>
+</main>
+<script src="./rules.js"></script>
+<script>
+const CAPTURED = [
+  { file: "api/invoices.py", line: 11, severity: "medium", category: "maintainability",
+    title: "TODO marker added to committed code",
+    detail: "The patch adds a TODO comment. Unfinished work in a merge request tends to ship.",
+    suggestion: "Resolve it now or link a tracked issue in the comment.", source: "model:mock" },
+  { file: "api/invoices.py", line: 6, severity: "low", category: "style",
+    title: "Line longer than 100 characters",
+    detail: "This added line is 107 characters long, which is hard to read in a split diff.",
+    suggestion: "Wrap the expression or extract a named intermediate value.", source: "model:mock" },
+  { file: "api/invoices.py", line: 7, severity: "low", category: "style",
+    title: "Line longer than 100 characters",
+    detail: "This added line is 127 characters long, which is hard to read in a split diff.",
+    suggestion: "Wrap the expression or extract a named intermediate value.", source: "model:mock" }
+];
+
+const textarea = document.getElementById("diff");
+const results = document.getElementById("results");
+const counts = document.getElementById("counts");
+
+function escapeHtml(value) {
+  return value.replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]);
+}
+
+function renderFinding(finding) {
+  return '<div class="finding">' +
+    '<h3><span class="sev ' + finding.severity + '">' + finding.severity + '</span>' +
+    escapeHtml(finding.title) +
+    ' <span class="where">' + escapeHtml(finding.file) + ":" + finding.line + "</span></h3>" +
+    "<div>" + escapeHtml(finding.detail) + "</div>" +
+    '<div class="fix">Fix: ' + escapeHtml(finding.fix || finding.suggestion) + "</div>" +
+    '<div class="where">' + escapeHtml(finding.source) + " / " + escapeHtml(finding.category) + "</div>" +
+    "</div>";
+}
+
+function run() {
+  const files = window.DiffReview.parseDiff(textarea.value);
+  const findings = window.DiffReview.scan(files);
+  if (files.length === 0) {
+    results.innerHTML = '<p class="note">No added lines found. Paste output from <code>git diff</code>, or load one of the samples.</p>';
+    counts.textContent = "";
+    return;
+  }
+  const tally = findings.reduce((acc, finding) => {
+    acc[finding.severity] = (acc[finding.severity] || 0) + 1;
+    return acc;
+  }, {});
+  counts.textContent = files.length + " file(s), " + findings.length + " finding(s)" +
+    (findings.length ? " (" + Object.entries(tally).map(([key, value]) => key + " " + value).join(", ") + ")" : "");
+  results.innerHTML = findings.length
+    ? findings.map(renderFinding).join("")
+    : '<p class="note">No rule matched. A clean diff is the result you want here.</p>';
+}
+
+document.getElementById("run").addEventListener("click", run);
+document.querySelectorAll("[data-sample]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const response = await fetch("./samples/" + button.dataset.sample);
+    textarea.value = await response.text();
+    run();
+  });
+});
+document.getElementById("captured").innerHTML = CAPTURED.map(renderFinding).join("");
+run();
+</script>
+</body>
+</html>
