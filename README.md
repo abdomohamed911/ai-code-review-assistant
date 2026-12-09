@@ -5,9 +5,21 @@ kind of review each file needs, sends that file's patch to OpenAI or Anthropic, 
 findings back as JSON through a forced tool call. A set of regex security rules runs alongside
 the model and both land in one report.
 
+![The review page: a diff on the left, findings on the right](screenshots/demo.png)
+
 **Try it:** <https://abdomohamed911.github.io/ai-code-review-assistant/> runs the 15 security
 rules on a diff you paste, in the browser, with no API key. The model findings on that page are
 a captured example from a real CLI run, labelled as such.
+
+**Run it in three commands**, offline, no key needed:
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+codereview --diff examples/01-sql-injection.diff --provider mock
+```
+
+`pytest` runs the 67 tests with no network and no key. Python 3.10 or newer.
 
 ## What it does
 
