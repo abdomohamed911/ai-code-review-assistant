@@ -1,5 +1,8 @@
 # AI code review assistant
 
+
+**Live demo:** <https://abdomohamed911.github.io/ai-code-review-assistant/>
+
 A personal project. It reviews a pull request diff: it splits the diff per file, works out what
 kind of review each file needs, sends that file's patch to OpenAI or Anthropic, and gets the
 findings back as JSON through a forced tool call. A set of regex security rules runs alongside
